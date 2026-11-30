@@ -30,8 +30,9 @@
 |---|---|---|
 | `store.steampowered.com/search/results/` | 불필요 | 섹션별 게임 후보 발견 (appid/이름/출시일/가격/리뷰비율) |
 | SteamSpy `appdetails` | 불필요 | genre/tags(커뮤니티 투표 태그)/owners/price 보강. 1req/sec 권장 |
+| `api.steampowered.com/IStoreBrowseService/GetItems` + `IStoreService/GetTagList` | 불필요 | SteamSpy에 태그가 없는 게임의 유저 태그 보강, 화면용 헤더 이미지 주소 |
 | `store.steampowered.com/api/appdetails` | 불필요 (단, `cc=us` 고정) | type(게임/DLC 구분), release_date, genre 폴백 |
-| `store.steampowered.com/appreviews/{appid}` | 불필요 | 리뷰 본문 (NLP용) |
+| `api.steampowered.com/IUserReviewsService/GetAppReviews/v1` | 불필요 | 리뷰 본문 (NLP용). 2026-10 폐기된 `store.steampowered.com/appreviews`의 대체 |
 | Steam CDN 헤더 이미지 | 불필요 | CV 임베딩용 이미지. 예측 URL 실패 시 Store appdetails로 폴백 |
 | `IStoreService/GetAppList/v1` | STEAM_API_KEY | Steam 공식 전체 appid 목록 (역사적으로 카탈로그 확장 후보 발견에 사용) |
 | `IPlayerService/GetOwnedGames` | STEAM_API_KEY + steamid | 로그인 유저의 보유 게임 (CF용, `backend/app/api/auth.py`에서 호출) |
@@ -39,15 +40,12 @@
 ## 현재 파이프라인 (`ai/scheduler.py`가 매일 재실행)
 
 ```
-discover_sections.py  → enrich_selected.py → enrich_genre_fallback.py
-        │                                              │
-        └──────────────────┬───────────────────────────┘
+discover_sections.py → enrich_selected.py → enrich_genre_fallback.py
+   → enrich_tags.py → enrich_images.py → fetch_reviews.py                 (collect/)
                             ▼
-              fetch_reviews.py, cv_embed.py (features/)
+              cv_embed.py → nlp_embed.py                                  (features/)
                             ▼
-              nlp_embed.py (features/)
-                            ▼
-              hybrid.py, collaborative.py (models/)
+              hybrid.py → collaborative.py                                (models/)
 ```
 
 1. **`discover_sections.py`** — 스토어 검색 API로 4개 섹션(`trending`,
@@ -55,17 +53,31 @@ discover_sections.py  → enrich_selected.py → enrich_genre_fallback.py
    기록. 이미 알던 게임은 섹션만 병합, 새 게임은 appid/이름/출시일/리뷰
    비율로 새 행 생성. `category1=998`(게임) 필터가 걸려 있어 DLC/사운드
    트랙은 애초에 안 섞인다.
-2. **`enrich_selected.py`** — `sections`는 있는데 `genre`가 없는 행에
-   SteamSpy `appdetails`로 genre/tags/price/owners 보강.
+   - `trending`은 출시 365일 이내만 담는다 (`popularnew` 결과에 오래된 게임이
+     섞여 온다).
+   - `trending`/`new_release`는 이번 결과에 없는 게임에서 해제한다 (남는 섹션이
+     없으면 `catalog`). 검색을 끝까지 못 받은 섹션은 해제하지 않는다.
+     `indie`/`multiplayer`는 게임의 속성이라 해제하지 않는다.
+2. **`enrich_selected.py`** — `sections`는 있는데 `genre`나 `tags`가 빈 행에
+   SteamSpy `appdetails`로 genre/tags/price/owners 보강. SteamSpy 응답이 비어
+   있으면 아무것도 쓰지 않고 다음 실행에서 다시 시도한다.
 3. **`enrich_genre_fallback.py`** — SteamSpy가 아직 못 따라잡은 갓 나온
    게임(플레이 데이터가 없어 SteamSpy 응답이 비어있음)은 Store
-   appdetails로 대체 보강.
-4. **`fetch_reviews.py`** — 게임당 리뷰 최대 20개 (Steam이 "도움순"으로
-   골라줌, `filter=all&review_type=all`이라 긍정/부정이 알아서 섞여 들어옴).
-5. **`cv_embed.py`** (`ai/features/`) — 헤더 이미지를 CLIP으로 임베딩.
-6. **`nlp_embed.py`** (`ai/features/`) — 리뷰 텍스트를 다국어 Sentence-BERT로
+   appdetails로 genre만 먼저 채운다.
+4. **`enrich_tags.py`** — 그래도 태그가 빈 게임은 Steam 공식 API의 유저 태그로
+   채운다 (50개씩 한 번에 조회, 이름 체계는 SteamSpy와 같음). 2026-11-30 실측:
+   SteamSpy 단계 뒤에도 4,504개 중 1,338개가 태그 없이 남았다.
+5. **`enrich_images.py`** — 화면에 쓸 헤더 이미지의 실제 주소를
+   `games.header_image`에 저장. 게임사가 이미지를 바꾸면 주소가 바뀌므로 매번
+   전체를 갱신한다.
+6. **`fetch_reviews.py`** — 게임당 리뷰 최대 20개, 전체 언어·구매 유형.
+   `input_json`으로 보내야 한다 (옛 문자열 값 `"all"`은 조용히 무시되고 영어만
+   온다). `filter`/`day_range`를 생략하면 최근 기간의 도움순이라 긍정/부정이
+   섞여 오고, `day_range=0`(전체 기간)이면 긍정만 오는 경우가 많다.
+7. **`cv_embed.py`** (`ai/features/`) — 헤더 이미지를 CLIP으로 임베딩.
+8. **`nlp_embed.py`** (`ai/features/`) — 리뷰 텍스트를 다국어 Sentence-BERT로
    임베딩, 게임 단위로 평균.
-7. **`hybrid.py`**, **`collaborative.py`** (`ai/models/`) — 콘텐츠
+9. **`hybrid.py`**, **`collaborative.py`** (`ai/models/`) — 콘텐츠
    유사도/CF 재계산. 자세한 내용은 ARCHITECTURE.md의 "추천 모델" 참고.
 
 ## 카탈로그 확장 (`expand_catalog.py`, 1회 실행 완료)
@@ -92,10 +104,25 @@ Portal 2, Witcher 3급)부터 확보되면서 몇 시간 내로 끝난다. 결�
   `cdn.akamai.steamstatic.com/steam/apps/{appid}/header.jpg`로 바로
   받아지지만, 최근 게임(대략 appid 380만 이상)은 해시가 포함된 새 경로라
   예측 불가능 — Store appdetails의 `header_image` 필드로 폴백해야 한다.
-  (`cv_embed.py`에 이미 반영됨)
-- **SteamSpy/Store 둘 다 가끔 빈 응답이나 502/504를 준다** — 모든 수집
-  스크립트에 재시도(최대 3회, 지수 백오프 아님, 고정 backoff)가 들어있다.
-  없으면 몇 시간짜리 백그라운드 작업이 예외 하나로 통째로 죽는다.
+  (`cv_embed.py`에 이미 반영됨. 화면은 `enrich_images.py`가 저장한 주소를 쓴다)
+- **SteamSpy/Store 둘 다 가끔 빈 응답이나 502/504를 준다** — 재시도가 없으면
+  몇 시간짜리 백그라운드 작업이 예외 하나로 통째로 죽는다. 매일 도는 수집
+  스크립트(`discover_sections.py`, `enrich_selected.py`,
+  `enrich_genre_fallback.py`, `enrich_tags.py`, `enrich_images.py`,
+  `fetch_reviews.py`)는 `net.py`의 재시도(최대 3회, 429면 60초 대기)를 쓰고,
+  `discover_sections.py`를 뺀 다섯은 10건(`enrich_tags.py`/`enrich_images.py`는
+  10묶음) 연속 실패하면 장애로 보고 중단한다.
+  `backfill_steamspy.py`/`expand_catalog.py`는 자체 재시도가 있고, 그 밖의
+  일회성 스크립트는 재시도가 없다. `cv_embed.py`는 재시도 없이 실패한 이미지를
+  다음 실행으로 넘긴다.
+- **SteamSpy는 최근 게임의 태그를 비워 두는 경우가 많다** — genre만 있고 태그
+  `[]`, 리뷰 0인 응답이 온다. `enrich_tags.py`가 보완한다. 같은 응답의 가격이
+  `0`이라 유료 게임이 "무료"로 보이는 경우가 드물게 있다 (2026-11-30 표본
+  15개 중 1개, 아직 고치지 않음).
+- **Steam API는 예고 후 사라진다** — 리뷰 엔드포인트
+  `store.steampowered.com/appreviews`가 2026-10에 폐기되어 첫 화면으로
+  리다이렉트됐다. 테스트는 외부 호출을 대체하므로 이런 변경은 수집 로그의
+  실패로만 드러난다.
 - **DB에 인덱스 없이 `NOT EXISTS` 서브쿼리를 쓰면 테이블이 커질수록
   느려진다** — `reviews(appid)`, `games(sections)`에 인덱스를 걸어뒀다
   (`ai/collect/db.py`).

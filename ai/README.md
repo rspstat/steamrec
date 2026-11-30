@@ -8,7 +8,7 @@ AI 모델 개발 전용 (데이터 수집 → 학습 → 평가).
 - `features/`: 텍스트/이미지 임베딩 추출 로직
 - `models/`: 모델 학습 코드
 - `evaluation/`: 추천 평가 — `metrics.py`(지표 함수), `eval_similar.py`(신호별 비교). 결과 `results.md`/`results.json`은 실행하면 생성됨
-- `tests/`: pytest (`evaluation/`, `models/hybrid.py`의 순수 함수 대상)
+- `tests/`: pytest (`evaluation/`, `models/`의 순수 함수, `collect/` 수집 로직, 임베딩 저장/재개)
 - `notebooks/`: EDA, 실험용 Jupyter
 - `artifacts/`: 학습 완료된 모델 가중치 (git 추적 제외)
 
@@ -66,9 +66,10 @@ python -m evaluation.eval_similar --k 10 --jaccard-threshold 0.3 --seed 42
 
 ### 현재 상태
 
-**실제 데이터로 아직 실행하지 않았다.** 평가 코드와 테스트는 합성 데이터(군집 구조를 심은 가짜 게임)로만
-검증했으므로, 이 문서에는 측정 수치가 없고 어느 신호가 낫다는 결론도 없다. 실행 결과가 기대와 달라도
-(예: 하이브리드가 장르-only보다 낮게 나와도) `results.md`에 그대로 기록한다.
+2026-11-30에 수집한 실제 데이터(게임 4,513개)로 실행했다. 결과는
+[evaluation/results.md](evaluation/results.md), 요약과 해석은 [루트 README의 평가](../README.md#평가).
+테스트는 여전히 합성 데이터(군집 구조를 심은 가짜 게임)로만 돈다. 데이터가 바뀌면 위 명령으로 다시
+생성하고, 결과가 기대와 달라도 `results.md`를 손으로 고치지 않는다.
 
 ### 한계
 
@@ -85,9 +86,10 @@ python -m evaluation.eval_similar --k 10 --jaccard-threshold 0.3 --seed 42
 
 ```bash
 cd ai
-pip install -r requirements-dev.txt   # numpy, scikit-learn, pytest만. torch 등 불필요
+pip install -r requirements-dev.txt   # numpy, scikit-learn, requests, pytest만. torch 등 불필요
 pytest
 ```
 
-테스트는 모델·DB·npz 파일 없이 순수 함수와 합성 데이터만 쓴다.
-`collaborative.py`(scikit-surprise)와 임베딩 추출(`features/`)은 테스트 범위에 포함하지 않는다.
+테스트는 모델·실제 DB·네트워크 없이 합성 데이터와 임시 파일만 쓴다. 외부 API 호출과 임베딩 모델은 가짜로
+대체하므로, API 응답 형식이 바뀐 것이나 모델 품질은 테스트로 확인되지 않는다. `collaborative.py`의 SVD 학습
+자체(scikit-surprise)는 범위에 포함하지 않고, 추천 후보 선택과 초기 상태 처리만 본다.

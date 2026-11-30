@@ -1,7 +1,9 @@
 """수집 로직 테스트 — 임시 SQLite를 쓰고 네트워크 호출은 대체한다."""
 
 import json
+import re
 from datetime import date
+from pathlib import Path
 
 import pytest
 import requests
@@ -296,6 +298,26 @@ def test_enrich_images_stores_hashed_urls_and_refreshes_them(conn, monkeypatch):
     version["value"] = "bbb"
     enrich_images.main(limit=None)
     assert column(conn, 1, "header_image") == f"{base}steam/apps/1/bbb/header.jpg?t=9"
+
+
+def test_scheduler_pipeline_scripts_exist():
+    """파이프라인에 적힌 스크립트가 실제 경로에 있어야 한다 (README 경로 오류 재발 방지)."""
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "scheduler.py").read_text(encoding="utf-8")
+    entries = re.findall(r'\((COLLECT|FEATURES|MODELS)_DIR, "([\w.]+)"\)', source)
+    assert len(entries) >= 9
+    for folder, script in entries:
+        assert (root / folder.lower() / script).is_file(), script
+
+
+def test_readme_pipeline_commands_point_at_real_scripts():
+    root = Path(__file__).resolve().parents[2]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    lines = re.findall(r"^\(cd (ai/\w+) && (.+)\)$", readme, re.M)
+    assert lines
+    for folder, command in lines:
+        for script in re.findall(r"python (\w+\.py)", command):
+            assert (root / folder / script).is_file(), f"{folder}/{script}"
 
 
 # --- 리뷰 -----------------------------------------------------------------

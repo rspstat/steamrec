@@ -58,7 +58,7 @@ Steam 게임을 추천해주는 AI 모델을 개발하고, 웹 서비스로 연�
 | 추천 알고리즘 | `scikit-learn`, `Surprise`, PyTorch, FAISS / pgvector | `scikit-learn`(TF-IDF), `Surprise`(SVD) — FAISS는 설치만 해두고 아직 미사용(현재 규모론 dense 코사인 유사도로 충분) |
 | 서빙 | FastAPI, Redis, Celery / APScheduler | FastAPI, **APScheduler** (Redis/Celery는 안 씀 — 브로커 필요 없는 규모) |
 | 프론트엔드 | React, Axios/Fetch | React + Vite, Axios |
-| 인프라 | Docker, Docker Compose, GitHub Actions, Nginx, AWS/GCP | Docker Compose, Nginx 설정까지 작성 완료 / **미검증**(개발 환경에 Docker 없음) — CI/CD·클라우드 배포는 아직 안 함 |
+| 인프라 | Docker, Docker Compose, GitHub Actions, Nginx, AWS/GCP | Docker Compose, Nginx 설정까지 작성 완료 / **미검증**(개발 환경에 Docker 없음), GitHub Actions 테스트(CI) 있음 — CD·클라우드 배포는 아직 안 함 |
 
 ---
 
@@ -145,7 +145,8 @@ frontend)가 있어야 의미가 있다. 그래서 순서를 "유저 데이터 �
 | 9 | CF 코드 기반 (SVD) | ✅ 완료 — 콜드스타트 상태(유저 수 적음) |
 | 10 | Docker 배포 인프라 | ✅ 작성 완료, **Docker 미설치 환경이라 미검증** |
 | 11 | 자동화 (APScheduler, 매일 04:00) | ✅ 완료 |
-| — | 실제 도메인/서버 배포, CI/CD | ⬜ 아직 |
+| 12 | 테스트 + GitHub Actions CI | ✅ 완료 |
+| — | 실제 도메인/서버 배포, CD | ⬜ 아직 |
 
 세부 구현/검증 내역은 [ARCHITECTURE.md](ARCHITECTURE.md),
 [DATA_PIPELINE_DESIGN.md](DATA_PIPELINE_DESIGN.md) 참고.

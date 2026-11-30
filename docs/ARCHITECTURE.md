@@ -40,13 +40,15 @@ steamrec/
 
 | 테이블 | 용도 |
 |---|---|
-| `games` | 게임 메타데이터 (appid PK, name, genre, tags, price, sections, review_pct/count, type, is_active 등) |
+| `games` | 게임 메타데이터 (appid PK, name, genre, tags, price, sections, review_pct/count, header_image, type, is_active 등) |
 | `reviews` | 리뷰 본문 (게임당 최대 20개, NLP 임베딩 입력) |
 | `similar_games` | `appid`별 상위 10개 유사 게임 + 점수 (`ai/models/hybrid.py`가 매번 통째로 재계산) |
 | `cf_recommendations` | `steamid`별 상위 20개 CF 추천 + 점수 (`ai/models/collaborative.py`가 재계산) |
 
 `games.sections`가 채워진 행만 "서비스에 노출되는" 게임이다 (콤마 구분:
-`trending`, `new_release`, `indie`, `multiplayer`, `catalog`). 스키마
+`trending`, `new_release`, `indie`, `multiplayer`, `catalog`). `catalog`는
+화면의 섹션 줄에는 나오지 않고 추천 대상으로만 남는 값이다. `trending`/
+`new_release`에서 빠진 게임에 남는 섹션이 없으면 `catalog`가 된다. 스키마
 세부사항과 수집 로직은 DATA_PIPELINE_DESIGN.md 참고.
 
 ### `backend/data/app.db` — 운영 데이터 (backend가 쓰고, ai가 CF 학습 시 읽음)
@@ -56,6 +58,7 @@ steamrec/
 | `users` | steamid PK, persona_name, avatar_url |
 | `sessions` | 로그인 세션 토큰 (쿠키로 발급, 30일 만료) |
 | `owned_games` | 유저별 보유 게임 + 플레이타임 (`GetOwnedGames` 결과) |
+| `openid_nonces` | 이미 사용한 로그인 응답 식별값 (재사용 차단, 오래된 것은 자동 삭제) |
 
 ## 추천 모델 (`ai/models/`)
 
@@ -67,16 +70,18 @@ steamrec/
 | CV 이미지 (CLIP) | 헤더 이미지 | 브랜드/비주얼 스타일은 잘 잡음 | 0.25 |
 | NLP 리뷰 임베딩 (Sentence-BERT) | 리뷰 본문 | 리뷰 말투/밈 톤에 끌려가 노이즈 많음 | 0.15 |
 
-가중치가 동일하지 않은 이유는 실제로 세 방식을 각각 검증해본 결과라서다
-— 자세한 비교는 DATA_PIPELINE_DESIGN.md의 "알려진 한계" 참고. 결과는
-`similar_games` 테이블에 저장되고 `GET /games/{appid}/similar`가 그대로
-서빙한다.
+표의 "실측 품질"과 가중치는 방식별 추천 예시를 눈으로 보고 정한 것이다.
+이후의 정량 평가(루트 README의 "평가")에서는 hybrid가 모든 단일 신호보다
+높았고, 태그를 뺀 장르 신호는 NLP보다 대체로 낮았다. 태그를 포함한 운영
+장르 신호와 다른 가중치 조합은 평가하지 않았다. 결과는 `similar_games`
+테이블에 저장되고 `GET /games/{appid}/similar`가 그대로 서빙한다.
 
 **CF(협업 필터링)** — `collaborative.py`가 `backend/data/app.db`의
 `owned_games`(플레이타임)를 `log1p`로 눌러 암묵적 평점처럼 취급하고
-scikit-surprise의 SVD로 학습한다. 로그인 유저가 극소수(현재 1명)라 아직
-교차 유저 신호가 없어 사실상 전역 평균으로 수렴하는 콜드스타트 상태 —
-유저가 늘어날수록 자동으로 개인화된다. 결과는 `GET /users/me/recommendations`
+scikit-surprise의 SVD로 학습한다. 추천 후보는 "내가 보유하지 않았고 다른
+유저가 보유한 게임"뿐이다 (아무도 보유하지 않은 게임은 학습 정보가 없어 모두
+같은 점수가 나온다). 그래서 유저가 1명이면 추천이 비어 있고, 화면에는
+"데이터가 충분하지 않다"고 표시된다. 결과는 `GET /users/me/recommendations`
 (로그인 필요)로 서빙.
 
 ## 인증 흐름 (Steam OpenID)
@@ -84,11 +89,24 @@ scikit-surprise의 SVD로 학습한다. 로그인 유저가 극소수(현재 1�
 Steam은 OAuth가 아니라 **OpenID 2.0**이라 앱 등록/client_id가 필요 없다
 (`STEAM_API_KEY`만 있으면 됨). `backend/app/api/auth.py`:
 
-1. `GET /auth/login` → `steamcommunity.com/openid/login`으로 리다이렉트
-2. Steam에서 로그인 후 `GET /auth/callback`으로 돌아옴 → 응답을 Steam에
-   재검증(`check_authentication`) → steamid64 추출 → 세션 쿠키 발급 →
-   `IPlayerService/GetOwnedGames`로 라이브러리 자동 수집
+1. `GET /auth/login` → 임의의 `state`를 만들어 쿠키(10분)와 `return_to`에
+   넣고 `steamcommunity.com/openid/login`으로 리다이렉트
+2. Steam에서 로그인 후 `GET /auth/callback`으로 돌아옴 → 아래 검증 →
+   세션 쿠키 발급 → `IPlayerService/GetOwnedGames`로 라이브러리 자동 수집
 3. `GET /auth/me`, `POST /auth/logout`
+
+콜백 검증 (하나라도 어긋나면 세션을 만들지 않는다):
+
+| 확인 | 막는 것 |
+|---|---|
+| `return_to`가 쿠키의 `state`로 만든 값과 같음 | 다른 사이트가 받은 로그인 응답의 재사용, 남의 브라우저에 로그인 심기 |
+| `op_endpoint`가 Steam, 핵심 필드가 서명 범위에 포함 | 다른 제공자/서명되지 않은 값 |
+| `claimed_id`가 Steam ID 형식이고 `identity`와 같음 | ID 바꿔치기 |
+| `response_nonce`가 10분 이내이고 처음 사용 | 응답 재전송 |
+| Steam의 `check_authentication`이 `is_valid:true` | 위조 서명 |
+
+프로필/보유 게임 조회가 실패해도 로그인은 된다 (저장돼 있던 값은 유지).
+`FRONTEND_BASE_URL`이 https면 쿠키에 `Secure`가 붙는다.
 
 로컬 개발(Vite :5173)과 Docker(nginx :3000) 둘 다, **콜백 URL을 항상
 프론트 origin의 `/api/...` 경로로 잡는다** — 그래야 브라우저가 프론트/
@@ -106,6 +124,10 @@ Steam은 OAuth가 아니라 **OpenID 2.0**이라 앱 등록/client_id가 필요 
 | `GET /games/{appid}/similar` | 하이브리드 콘텐츠 유사도 상위 10개 |
 | `GET /auth/login` `/auth/callback` `/auth/me` `POST /auth/logout` | Steam 로그인 |
 | `GET /users/me/recommendations` | CF 추천 (로그인 필요) |
+
+`limit`/`offset`은 범위를 벗어나면 422다 (섹션 1~100, 유사 게임·추천 1~50).
+추천 계산 전이면 유사 게임·개인 추천은 빈 목록이고, `games.db` 자체가 없으면
+503이다.
 
 ## 자동화 (`ai/scheduler.py`)
 
@@ -137,9 +159,12 @@ APScheduler로 매일 04:00에 파이프라인 전체를 재실행한다 (Celery
 ## 알려진 미완성/향후 과제
 
 - `ai/models/train.py`는 빈 스텁 (학습은 각 모델 파일에서 직접 실행)
-- `ai/collect/content_based.py`는 `hybrid.py`로 완전히 대체됨 (더 이상
+- `ai/models/content_based.py`는 `hybrid.py`로 완전히 대체됨 (더 이상
   단독 실행 안 함, 참고용으로만 남아있음)
 - CF는 유저가 늘어야 의미 있어짐 — 지금은 파이프라인 검증 수준
+- `hybrid.py`/`collaborative.py`는 추천 테이블을 지우고 다시 만든다 — 그 짧은
+  순간에는 유사 게임·추천이 빈 목록으로 보일 수 있다
 - 가격 지역화(원화 등) 없음, 전부 USD
 - 카탈로그는 17만+ 전체가 아니라 10,487개 (섹션 큐레이션 4,463 + 리뷰
-  상위 확장 6,024) — 확장 방법은 DATA_PIPELINE_DESIGN.md 참고
+  상위 확장 6,024) — 확장 방법은 DATA_PIPELINE_DESIGN.md 참고. 확장 없이
+  README의 파이프라인만 돌리면 약 4,500개다 (2026-11-30 평가도 이 규모)
