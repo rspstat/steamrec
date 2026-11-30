@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AuthBar from "../components/AuthBar";
 import SectionRow from "../components/SectionRow";
 import { fetchCurrentUser, type CurrentUser } from "../api/auth";
@@ -54,11 +54,22 @@ export default function Home() {
 
   useEffect(() => {
     if (selected === null) return;
+    let stale = false; // 연달아 클릭했을 때 늦게 온 이전 응답을 버린다
     setSimilar(null);
     fetchSimilarGames(selected)
-      .then(setSimilar)
-      .catch(() => setSimilar([]));
+      .then((games) => !stale && setSimilar(games))
+      .catch(() => !stale && setSimilar([]));
+    return () => {
+      stale = true;
+    };
   }, [selected]);
+
+  // 비슷한 게임 줄은 페이지 맨 아래에 생기므로 화면 안으로 스크롤한다
+  const similarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected === null) return;
+    similarRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [selected, similar]);
 
   return (
     <div className="home">
@@ -67,7 +78,14 @@ export default function Home() {
         {userChecked && <AuthBar user={user} onLoggedOut={() => setUser(null)} />}
       </div>
 
-      {user && <SectionRow title="나를 위한 추천" games={recommendations} onSelect={setSelected} />}
+      {user && (
+        <SectionRow
+          title="나를 위한 추천"
+          games={recommendations}
+          emptyMessage="아직 추천에 쓸 데이터가 충분하지 않습니다."
+          onSelect={setSelected}
+        />
+      )}
 
       {SECTIONS.map(({ key, title }) => (
         <SectionRow
@@ -80,7 +98,9 @@ export default function Home() {
       ))}
 
       {selected !== null && (
-        <SectionRow title="이 게임과 비슷한 게임" games={similar} onSelect={setSelected} />
+        <div ref={similarRef}>
+          <SectionRow title="이 게임과 비슷한 게임" games={similar} onSelect={setSelected} />
+        </div>
       )}
     </div>
   );
