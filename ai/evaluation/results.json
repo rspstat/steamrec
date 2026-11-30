@@ -1,0 +1,84 @@
+{
+  "settings": {
+    "genre-only": {
+      "precision": 0.126770060687795,
+      "precision_sem": 0.002296889822873264,
+      "ndcg": 0.13240783393572708,
+      "ndcg_sem": 0.002489769996345664,
+      "tag_jaccard": 0.19887905262321084,
+      "tag_jaccard_sem": 0.0008663852698867471,
+      "diversity": 0.6734717424481975,
+      "diversity_sem": 0.0008388796884723684,
+      "coverage": 0.4156880124085974,
+      "median_review_count_recommended": 302.0
+    },
+    "cv-only": {
+      "precision": 0.11870083164756128,
+      "precision_sem": 0.00269195117115183,
+      "ndcg": 0.13443826831715008,
+      "ndcg_sem": 0.003036612643657762,
+      "tag_jaccard": 0.17730213006005868,
+      "tag_jaccard_sem": 0.0012568512308015864,
+      "diversity": 0.7403790480151395,
+      "diversity_sem": 0.001220276992292767,
+      "coverage": 0.8872147130511855,
+      "median_review_count_recommended": 451.0
+    },
+    "nlp-only": {
+      "precision": 0.16920656327264555,
+      "precision_sem": 0.003114210719419276,
+      "ndcg": 0.18977449920145678,
+      "ndcg_sem": 0.003436070076754386,
+      "tag_jaccard": 0.20360630739625626,
+      "tag_jaccard_sem": 0.00131685270479219,
+      "diversity": 0.7045577916621835,
+      "diversity_sem": 0.0013156354977796102,
+      "coverage": 0.8362508309328607,
+      "median_review_count_recommended": 908.0
+    },
+    "hybrid": {
+      "precision": 0.22418521015958642,
+      "precision_sem": 0.003515562398507094,
+      "ndcg": 0.24666622968031604,
+      "ndcg_sem": 0.003814354798905224,
+      "tag_jaccard": 0.23687391772005081,
+      "tag_jaccard_sem": 0.0012756420267469,
+      "diversity": 0.6452182798056889,
+      "diversity_sem": 0.0011426367517296298,
+      "coverage": 0.907821847994682,
+      "median_review_count_recommended": 674.0
+    }
+  },
+  "baseline_random": {
+    "precision": 0.014680165596221319,
+    "tag_jaccard": 0.10697868380803988
+  },
+  "median_review_count_all": 353.0,
+  "queries": {
+    "n_queries": 4449,
+    "n_without_relevant": 64,
+    "mean_relevant_per_query": 66.2369071701506,
+    "median_relevant_per_query": 48.0
+  },
+  "params": {
+    "k": 10,
+    "jaccard_threshold": 0.3,
+    "seed": 42,
+    "weights": {
+      "genre": 0.6,
+      "cv": 0.25,
+      "nlp": 0.15
+    }
+  },
+  "data": {
+    "db": "data/games.db",
+    "artifacts_dir": "artifacts",
+    "n_genre": 4513,
+    "n_nlp": 4519,
+    "n_cv": 4519,
+    "n_with_all_signals": 4513,
+    "n_excluded_empty_tags": 0,
+    "n_evaluated_games": 4513
+  },
+  "generated_at": "2026-11-30T15:02:19"
+}
