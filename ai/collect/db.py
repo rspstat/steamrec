@@ -90,28 +90,35 @@ def _parse_price(value) -> int | None:
 
 
 def upsert_steamspy_game(conn: sqlite3.Connection, game: dict, now: str) -> None:
-    """SteamSpy 'all'/'appdetails' 응답 한 건을 upsert (Job 1, Job 4용)."""
+    """SteamSpy 'all'/'appdetails' 응답 한 건을 upsert (Job 1, Job 4용).
+
+    응답에 없는(빈) 값은 이미 저장된 값을 덮어쓰지 않는다 — 'all' 벌크에는
+    genre/tags가 아예 없고, 신작은 appdetails도 비어 있어서 Store 폴백으로
+    채운 값이 지워질 수 있다.
+    """
     conn.execute(
         """
         INSERT INTO games (appid, name, genre, tags, price, positive, negative,
                             owners_estimate, first_seen_at, last_updated_at, is_active)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         ON CONFLICT(appid) DO UPDATE SET
-            name=COALESCE(excluded.name, games.name),
-            genre=excluded.genre,
-            tags=excluded.tags,
-            price=excluded.price,
-            positive=excluded.positive,
-            negative=excluded.negative,
-            owners_estimate=excluded.owners_estimate,
+            name=COALESCE(NULLIF(excluded.name, ''), games.name),
+            genre=COALESCE(NULLIF(excluded.genre, ''), games.genre),
+            tags=CASE WHEN excluded.tags = '{}' THEN COALESCE(games.tags, excluded.tags)
+                      ELSE excluded.tags END,
+            price=COALESCE(excluded.price, games.price),
+            positive=COALESCE(excluded.positive, games.positive),
+            negative=COALESCE(excluded.negative, games.negative),
+            owners_estimate=COALESCE(excluded.owners_estimate, games.owners_estimate),
             last_updated_at=excluded.last_updated_at,
             is_active=1
         """,
         (
             game["appid"],
             game.get("name"),
-            game.get("genre", ""),
-            json.dumps(game.get("tags", {}), ensure_ascii=False),
+            game.get("genre") or "",
+            # SteamSpy는 태그가 없으면 []를 주기도 한다 — 빈 값은 모두 '{}'로 통일.
+            json.dumps(game.get("tags") or {}, ensure_ascii=False),
             _parse_price(game.get("price")),
             game.get("positive"),
             game.get("negative"),
@@ -221,6 +228,32 @@ def upsert_section_candidate(
             now,
         ),
     )
+
+
+def prune_section(
+    conn: sqlite3.Connection, section: str, keep_appids: set[int], now: str
+) -> int:
+    """`keep_appids`에 없는 게임에서 `section`을 뺀다. 뺀 게임 수를 반환.
+
+    남는 섹션이 없으면 'catalog'로 바꾼다 — 섹션 목록에서는 사라지지만, 파이프라인
+    전체가 `sections IS NOT NULL`을 추천 대상 기준으로 쓰므로 NULL로 만들면 이미
+    수집한 게임이 추천에서 통째로 빠진다.
+    """
+    rows = conn.execute(
+        "SELECT appid, sections FROM games WHERE (',' || sections || ',') LIKE ?",
+        (f"%,{section},%",),
+    ).fetchall()
+    pruned = 0
+    for appid, sections in rows:
+        if appid in keep_appids:
+            continue
+        remaining = [s for s in sections.split(",") if s != section] or ["catalog"]
+        conn.execute(
+            "UPDATE games SET sections = ?, last_updated_at = ? WHERE appid = ?",
+            (",".join(remaining), now, appid),
+        )
+        pruned += 1
+    return pruned
 
 
 def upsert_new_appid(
