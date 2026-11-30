@@ -1,9 +1,9 @@
 import json
 import sqlite3
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
-from app.core.db import get_connection
+from app.core.db import get_connection, table_exists
 from app.schemas.game import Game, SimilarGame
 
 router = APIRouter(prefix="/games", tags=["games"])
@@ -32,7 +32,11 @@ def _row_to_game(row: sqlite3.Row) -> Game:
 
 
 @router.get("/sections/{section}", response_model=list[Game])
-def get_section(section: str, limit: int = 50, offset: int = 0) -> list[Game]:
+def get_section(
+    section: str,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> list[Game]:
     if section not in VALID_SECTIONS:
         raise HTTPException(status_code=404, detail=f"Unknown section: {section}")
 
@@ -63,8 +67,13 @@ def get_game(appid: int) -> Game:
 
 
 @router.get("/{appid}/similar", response_model=list[SimilarGame])
-def get_similar_games(appid: int, limit: int = 10) -> list[SimilarGame]:
+def get_similar_games(
+    appid: int, limit: int = Query(10, ge=1, le=50)
+) -> list[SimilarGame]:
     conn = get_connection()
+    if not table_exists(conn, "similar_games"):
+        conn.close()
+        return []
     rows = conn.execute(
         """
         SELECT g.*, s.score AS similarity_score FROM similar_games s
