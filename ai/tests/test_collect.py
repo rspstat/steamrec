@@ -9,6 +9,7 @@ import requests
 import db
 import discover_sections
 import enrich_selected
+import fetch_reviews
 import net
 
 NOW = "2026-01-01T00:00:00+00:00"
@@ -201,6 +202,73 @@ def test_get_json_raises_after_max_retries(monkeypatch):
     respond_with(monkeypatch, *[FakeResponse(502)] * net.MAX_RETRIES)
     with pytest.raises(net.FetchError):
         net.get_json("u", {}, label="t")
+
+
+# --- 리뷰 -----------------------------------------------------------------
+
+
+def review(rid, up=True):
+    return {
+        "recommendationid": rid,
+        "review": f"text {rid}",
+        "voted_up": up,
+        "votes_up": 3,
+        "language": "koreana",
+        "author": {"playtime_forever": 42},
+    }
+
+
+def test_reviews_request_asks_for_all_languages_and_purchases(monkeypatch):
+    sent = {}
+
+    def fake(url, params, **kwargs):
+        sent.update(url=url, query=json.loads(params["input_json"]))
+        return {"response": {"reviews": [review("a")]}}
+
+    monkeypatch.setattr(fetch_reviews, "get_json", fake)
+
+    assert fetch_reviews.fetch_reviews_for(7) == [review("a")]
+    assert sent["url"].endswith("/IUserReviewsService/GetAppReviews/v1/")
+    # 문자열 "all"은 새 API에서 조용히 무시된다 — 배열/정수여야 한다
+    assert sent["query"] == {
+        "appid": 7,
+        "languages": ["all"],
+        "review_type": 0,
+        "purchase_type": 1,
+        "num_per_page": fetch_reviews.REVIEWS_PER_GAME,
+    }
+
+
+def test_reviews_are_stored(conn, monkeypatch):
+    add_candidate(conn, 1)
+    add_candidate(conn, 2)
+    responses = {1: [review("a"), review("b", up=False)], 2: []}
+    monkeypatch.setattr(fetch_reviews, "fetch_reviews_for", responses.__getitem__)
+
+    fetch_reviews.main(limit=None)
+
+    rows = conn.execute(
+        "SELECT appid, recommendationid, voted_up, playtime_forever, language FROM reviews ORDER BY 2"
+    ).fetchall()
+    assert rows == [(1, "a", 1, 42, "koreana"), (1, "b", 0, 42, "koreana")]
+    assert fetch_reviews.pending_appids(conn) == [2]
+
+
+@pytest.mark.parametrize("payload", [{}, {"success": 1}, [], {"response": None}])
+def test_unexpected_review_response_is_a_failure(monkeypatch, payload):
+    monkeypatch.setattr(fetch_reviews, "get_json", lambda *a, **k: payload)
+    with pytest.raises(net.FetchError):
+        fetch_reviews.fetch_reviews_for(1)
+
+
+def test_reviews_abort_when_endpoint_is_gone(conn, monkeypatch):
+    """API가 폐기돼 모든 요청이 실패하면 몇 시간 헛돌지 않고 실패로 끝난다."""
+    for appid in range(1, 30):
+        add_candidate(conn, appid)
+    respond_with(monkeypatch, *[FakeResponse(200, None)] * 100)
+
+    with pytest.raises(SystemExit):
+        fetch_reviews.main(limit=None)
 
 
 # --- 섹션 만료 -----------------------------------------------------------

@@ -274,7 +274,7 @@ def upsert_new_appid(
 
 
 def insert_reviews(conn: sqlite3.Connection, appid: int, reviews: list[dict], now: str) -> None:
-    """Steam appreviews 응답을 reviews 테이블에 저장 (이미 있는 리뷰는 스킵)."""
+    """Steam 리뷰 API 응답을 reviews 테이블에 저장 (이미 있는 리뷰는 스킵)."""
     conn.executemany(
         """
         INSERT OR IGNORE INTO reviews
