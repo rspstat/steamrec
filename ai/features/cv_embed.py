@@ -12,8 +12,9 @@ URL을 받아온다.
 비주얼 아트스타일이 비슷한" 케이스를 보완하는 게 목적 — 하이브리드 단계에서
 장르/태그, NLP 리뷰 신호와 결합한다.
 
-기존 ai/artifacts/cv_embeddings.npz에 이미 있는 appid는 건너뛰므로
-재실행해도 이어서 처리된다 (resumable).
+기존 ai/artifacts/cv_embeddings.npz에 이미 있는 appid는 건너뛰고, 처리 중에도
+CHECKPOINT_EVERY개마다 저장하므로 중단 후 재실행해도 이어서 처리된다
+(resumable).
 """
 
 import argparse
@@ -23,10 +24,11 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 import requests
 from PIL import Image
 from sentence_transformers import SentenceTransformer
+
+from embedding_io import load_embeddings, save_embeddings
 
 DB_PATH = Path(__file__).resolve().parents[1] / "data" / "games.db"
 ARTIFACT_PATH = Path(__file__).resolve().parents[1] / "artifacts" / "cv_embeddings.npz"
@@ -34,9 +36,11 @@ HEADER_IMAGE_URL = "https://cdn.akamai.steamstatic.com/steam/apps/{appid}/header
 STORE_API = "https://store.steampowered.com/api/appdetails"
 MODEL_NAME = "clip-ViT-B-32"
 BATCH_SIZE = 32
+CHECKPOINT_EVERY = 320
 STORE_FALLBACK_DELAY_SEC = 1.5
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 
 
 def load_appids(conn: sqlite3.Connection) -> list[int]:
@@ -44,13 +48,6 @@ def load_appids(conn: sqlite3.Connection) -> list[int]:
         "SELECT appid FROM games WHERE sections IS NOT NULL ORDER BY appid"
     ).fetchall()
     return [row[0] for row in rows]
-
-
-def load_existing() -> tuple[list[int], list[np.ndarray]]:
-    if not ARTIFACT_PATH.exists():
-        return [], []
-    data = np.load(ARTIFACT_PATH)
-    return list(int(a) for a in data["appids"]), list(data["embeddings"])
 
 
 def fetch_store_header_url(appid: int) -> str | None:
@@ -93,27 +90,33 @@ def main(limit: int | None) -> None:
     all_appids = load_appids(conn)
     conn.close()
 
-    ok_appids, embeddings = load_existing()
-    done = set(ok_appids)
-    appids = [a for a in all_appids if a not in done]
+    vectors = load_embeddings(ARTIFACT_PATH)
+    n_existing = len(vectors)
+    appids = [a for a in all_appids if a not in vectors]
     total_pending = len(appids)
     if limit:
         appids = appids[:limit]
-    print(f"기존 {len(done)}개 재사용, 남은 대상 {total_pending}개 중 이번 실행에서 {len(appids)}개 처리")
+    print(f"기존 {n_existing}개 재사용, 남은 대상 {total_pending}개 중 이번 실행에서 {len(appids)}개 처리")
 
     model = SentenceTransformer(MODEL_NAME)
 
     batch_imgs: list[Image.Image] = []
     batch_appids: list[int] = []
 
+    unsaved = 0
+
     def flush() -> None:
+        nonlocal unsaved
         if not batch_imgs:
             return
         vecs = model.encode(batch_imgs, batch_size=BATCH_SIZE, show_progress_bar=False)
-        embeddings.extend(vecs)
-        ok_appids.extend(batch_appids)
+        vectors.update(zip(batch_appids, vecs))
+        unsaved += len(batch_appids)
         batch_imgs.clear()
         batch_appids.clear()
+        if unsaved >= CHECKPOINT_EVERY:
+            save_embeddings(ARTIFACT_PATH, vectors)
+            unsaved = 0
 
     new_ok_count = 0
     for i, appid in enumerate(appids, start=1):
@@ -128,15 +131,16 @@ def main(limit: int | None) -> None:
             print(f"[{i}/{len(appids)}] 성공 {new_ok_count}개")
     flush()
 
-    ARTIFACT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(
-        ARTIFACT_PATH,
-        appids=np.array(ok_appids),
-        embeddings=np.array(embeddings, dtype=np.float32),
-    )
+    if not vectors:
+        raise SystemExit(
+            "임베딩할 헤더 이미지를 하나도 받지 못했습니다 "
+            "(대상 게임이 있는지, 네트워크가 정상인지 확인)."
+        )
+    save_embeddings(ARTIFACT_PATH, vectors)
+    dim = next(iter(vectors.values())).shape[0]
     print(
-        f"저장 완료: {ARTIFACT_PATH} (총 {len(ok_appids)}개 게임, "
-        f"{embeddings[0].shape[0]}차원, 이번 실행 신규 {new_ok_count}개)"
+        f"저장 완료: {ARTIFACT_PATH} (총 {len(vectors)}개 게임, "
+        f"{dim}차원, 이번 실행 신규 {new_ok_count}개)"
     )
 
 

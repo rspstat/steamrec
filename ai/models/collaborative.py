@@ -7,21 +7,24 @@ backend/data/app.db의 owned_games(Steam 로그인 시 GetOwnedGames로 수집�
 저장한다 — backend는 이 테이블만 읽으면 되므로 scikit-surprise 같은 무거운
 학습 의존성이 backend까지 퍼지지 않는다.
 
-지금은 로그인 유저가 1명뿐이라 실제로 쓸만한 개인화 추천은 아직 안 나온다
-(교차 유저 신호가 없어 SVD가 사실상 전역 평균에 수렴함). 유저가 늘어날
-때마다 이 스크립트를 재실행하면 자동으로 좋아지는 구조만 먼저 만들어둔다.
+추천 후보는 "내가 보유하지 않았고 다른 유저가 한 명이라도 보유한" 게임뿐이다.
+아무도 보유하지 않은 게임은 SVD가 학습한 정보가 없어 모두 같은 점수가 나오기
+때문이다. 그래서 유저가 1명이면 추천이 비어 있고, 유저가 늘어날 때마다 이
+스크립트를 재실행하면 후보가 생긴다.
 
 플레이타임(분)을 그대로 "평점"으로 쓰면 몇만 분씩 플레이한 게임에 압도되니
 log1p로 눌러서 완만하게 만든다.
+
+pandas/surprise는 학습할 때만 필요해 함수 안에서 import한다 (테스트는 순수
+함수만 쓴다).
 """
 
 import sqlite3
 import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
-from surprise import SVD, Dataset, Reader
 
 BACKEND_DB_PATH = Path(__file__).resolve().parents[2] / "backend" / "data" / "app.db"
 GAMES_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "games.db"
@@ -31,7 +34,9 @@ MIN_USERS_FOR_TRAINING = 1
 sys.stdout.reconfigure(encoding="utf-8")
 
 
-def load_interactions() -> pd.DataFrame:
+def load_interactions():
+    import pandas as pd
+
     conn = sqlite3.connect(f"file:{BACKEND_DB_PATH}?mode=ro", uri=True)
     df = pd.read_sql_query(
         "SELECT steamid, appid, playtime_forever FROM owned_games", conn
@@ -73,13 +78,32 @@ def save_recommendations(recs: dict[str, list[tuple[int, float]]]) -> None:
     conn.close()
 
 
+def rank_candidates(
+    candidates: Iterable[int],
+    owned: set[int],
+    known: set[int],
+    score: Callable[[int], float],
+    top_n: int = TOP_N,
+) -> list[tuple[int, float]]:
+    """보유하지 않았고 학습 데이터에 등장한(`known`) 후보를 점수 내림차순으로 top_n개."""
+    scored = [(a, score(a)) for a in candidates if a not in owned and a in known]
+    scored.sort(key=lambda pair: pair[1], reverse=True)
+    return scored[:top_n]
+
+
 def main() -> None:
+    if not BACKEND_DB_PATH.exists():
+        print(f"{BACKEND_DB_PATH}가 없어 종료 (아직 로그인한 유저가 없음)")
+        return
+
     interactions = load_interactions()
     n_users = interactions["steamid"].nunique()
     print(f"유저 {n_users}명, 상호작용 {len(interactions)}건으로 학습")
     if n_users < MIN_USERS_FOR_TRAINING:
         print("학습할 유저가 없어 종료")
         return
+
+    from surprise import SVD, Dataset, Reader
 
     reader = Reader(rating_scale=(interactions["rating"].min(), interactions["rating"].max()))
     data = Dataset.load_from_df(interactions[["steamid", "appid", "rating"]], reader)
@@ -90,16 +114,17 @@ def main() -> None:
 
     candidate_appids = load_candidate_appids()
     owned_by_user = interactions.groupby("steamid")["appid"].apply(set).to_dict()
+    known = set(interactions["appid"])
 
     recs: dict[str, list[tuple[int, float]]] = {}
     for steamid, owned in owned_by_user.items():
-        unowned = [a for a in candidate_appids if a not in owned]
-        predictions = [(a, model.predict(steamid, a).est) for a in unowned]
-        predictions.sort(key=lambda pair: pair[1], reverse=True)
-        recs[steamid] = predictions[:TOP_N]
+        recs[steamid] = rank_candidates(
+            candidate_appids, owned, known, lambda a: model.predict(steamid, a).est
+        )
 
     save_recommendations(recs)
-    print(f"cf_recommendations 저장 완료: 유저 {len(recs)}명 x 상위 {TOP_N}개")
+    n_rows = sum(len(items) for items in recs.values())
+    print(f"cf_recommendations 저장 완료: 유저 {len(recs)}명, 추천 {n_rows}건")
 
 
 if __name__ == "__main__":

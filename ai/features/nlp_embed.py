@@ -16,7 +16,8 @@ backend가 무거운 sentence-transformers 의존성 없이 이 배열만 가져
 결합하는 건 하이브리드 단계(models/hybrid.py)에서 한다.
 
 기존 아티팩트에 이미 임베딩이 있는 appid는 건너뛴다 — scheduler.py가
-매일 재실행해도 그날 새로 리뷰가 생긴 게임만 인코딩한다 (resumable).
+매일 재실행해도 그날 새로 리뷰가 생긴 게임만 인코딩한다. CHUNK_GAMES개 게임마다
+저장하므로 중단 후 재실행해도 이어서 처리된다 (resumable).
 """
 
 import sqlite3
@@ -26,11 +27,15 @@ from pathlib import Path
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from embedding_io import load_embeddings, save_embeddings
+
 DB_PATH = Path(__file__).resolve().parents[1] / "data" / "games.db"
 ARTIFACT_PATH = Path(__file__).resolve().parents[1] / "artifacts" / "nlp_embeddings.npz"
 MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+CHUNK_GAMES = 500
 
 sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 
 
 def load_reviews(conn: sqlite3.Connection) -> tuple[list[int], list[str]]:
@@ -40,46 +45,45 @@ def load_reviews(conn: sqlite3.Connection) -> tuple[list[int], list[str]]:
     return [r[0] for r in rows], [r[1] for r in rows]
 
 
-def load_existing() -> dict[int, np.ndarray]:
-    if not ARTIFACT_PATH.exists():
-        return {}
-    data = np.load(ARTIFACT_PATH)
-    return {int(a): v for a, v in zip(data["appids"], data["embeddings"])}
-
-
 def main() -> None:
-    existing = load_existing()
+    existing = load_embeddings(ARTIFACT_PATH)
 
     conn = sqlite3.connect(DB_PATH)
     review_appids, texts = load_reviews(conn)
     conn.close()
 
-    pending_appids = [a for a in review_appids if a not in existing]
-    pending_texts = [t for a, t in zip(review_appids, texts) if a not in existing]
+    pending: dict[int, list[str]] = {}
+    for appid, text in zip(review_appids, texts):
+        if appid not in existing:
+            pending.setdefault(appid, []).append(text)
+
+    if not existing and not pending:
+        raise SystemExit(
+            "임베딩할 리뷰가 없습니다. 먼저 ai/collect/fetch_reviews.py를 실행하세요."
+        )
     print(
-        f"기존 {len(existing)}개 재사용, 신규 리뷰 {len(pending_texts)}건 인코딩 "
-        f"({len(set(pending_appids))}개 게임)"
+        f"기존 {len(existing)}개 재사용, 신규 리뷰 {sum(map(len, pending.values()))}건 인코딩 "
+        f"({len(pending)}개 게임)"
     )
 
-    if pending_texts:
+    if pending:
         model = SentenceTransformer(MODEL_NAME)
-        vectors = model.encode(pending_texts, show_progress_bar=True, batch_size=64)
+        appids = list(pending)
+        for start in range(0, len(appids), CHUNK_GAMES):
+            chunk = appids[start : start + CHUNK_GAMES]
+            vectors = model.encode(
+                [t for a in chunk for t in pending[a]], show_progress_bar=False, batch_size=64
+            )
+            offset = 0
+            for appid in chunk:
+                n = len(pending[appid])
+                existing[appid] = np.mean(vectors[offset : offset + n], axis=0)
+                offset += n
+            save_embeddings(ARTIFACT_PATH, existing)
+            print(f"[{start + len(chunk)}/{len(appids)}] 저장")
 
-        sums: dict[int, np.ndarray] = {}
-        counts: dict[int, int] = {}
-        for appid, vec in zip(pending_appids, vectors):
-            sums[appid] = sums.get(appid, np.zeros_like(vec)) + vec
-            counts[appid] = counts.get(appid, 0) + 1
-
-        for appid, total in sums.items():
-            existing[appid] = total / counts[appid]
-
-    appids = list(existing.keys())
-    embeddings = np.array([existing[a] for a in appids], dtype=np.float32)
-
-    ARTIFACT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(ARTIFACT_PATH, appids=np.array(appids), embeddings=embeddings)
-    print(f"저장 완료: {ARTIFACT_PATH} (총 {len(appids)}개 게임, {embeddings.shape[1]}차원)")
+    dim = next(iter(existing.values())).shape[0]
+    print(f"저장 완료: {ARTIFACT_PATH} (총 {len(existing)}개 게임, {dim}차원)")
 
 
 if __name__ == "__main__":
