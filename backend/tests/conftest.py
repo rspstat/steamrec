@@ -33,7 +33,8 @@ CREATE TABLE games (
     is_active INTEGER NOT NULL DEFAULT 1,
     sections TEXT,
     review_pct INTEGER,
-    review_count INTEGER
+    review_count INTEGER,
+    header_image TEXT
 );
 CREATE TABLE similar_games (
     appid INTEGER,

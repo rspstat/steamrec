@@ -28,6 +28,8 @@ def _row_to_game(row: sqlite3.Row) -> Game:
         review_count=row["review_count"],
         release_date=row["release_date"],
         sections=sections,
+        # 이 컬럼이 생기기 전에 만든 games.db에는 없다
+        header_image=row["header_image"] if "header_image" in row.keys() else None,
     )
 
 

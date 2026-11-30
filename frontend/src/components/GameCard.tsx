@@ -8,10 +8,10 @@ function formatPrice(price: number | null): string {
   return `$${(price / 100).toFixed(2)}`;
 }
 
-// 예측 가능한 구형 CDN 경로 — 최근 게임(대략 appid 380만+)은 해시 포함 경로라
-// 이 URL로는 404가 나기도 한다 (DATA_PIPELINE_DESIGN.md 참고). 그런 경우
-// onError로 이미지 자리를 숨기고 장르 배경만 보여준다.
-function headerImageUrl(appid: number): string {
+// 수집된 주소(game.header_image)가 없을 때만 쓰는 구형 CDN 경로 — 최근 게임은
+// 해시 포함 경로라 404가 난다 (DATA_PIPELINE_DESIGN.md 참고). 이미지를 못 받으면
+// onError로 이미지 자리를 숨기고 배경만 보여준다.
+function fallbackImageUrl(appid: number): string {
   return `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/header.jpg`;
 }
 
@@ -28,7 +28,7 @@ export default function GameCard({ game, onClick }: Props) {
       <div className="game-card-image">
         {!imageFailed && (
           <img
-            src={headerImageUrl(game.appid)}
+            src={game.header_image ?? fallbackImageUrl(game.appid)}
             alt=""
             loading="lazy"
             onError={() => setImageFailed(true)}

@@ -54,6 +54,7 @@ _MIGRATION_COLUMNS = {
     "sections": "TEXT",  # 콤마 구분: trending,indie,multiplayer,new_release
     "review_pct": "INTEGER",
     "review_count": "INTEGER",
+    "header_image": "TEXT",  # enrich_images.py가 채우는 헤더 이미지 주소
 }
 
 

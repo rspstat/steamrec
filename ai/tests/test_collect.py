@@ -8,6 +8,7 @@ import requests
 
 import db
 import discover_sections
+import enrich_images
 import enrich_selected
 import enrich_tags
 import fetch_reviews
@@ -266,6 +267,35 @@ def test_enrich_tags_stops_when_tag_names_unavailable(conn, monkeypatch, payload
     monkeypatch.setattr(enrich_tags, "get_json", lambda *a, **k: payload)
     with pytest.raises(SystemExit):
         enrich_tags.main(limit=None)
+
+
+def test_enrich_images_stores_hashed_urls_and_refreshes_them(conn, monkeypatch):
+    for appid in (1, 2, 3):
+        add_candidate(conn, appid)
+    version = {"value": "aaa"}
+
+    def fake(url, params, **kwargs):
+        ids = [i["appid"] for i in json.loads(params["input_json"])["ids"]]
+        assets = {
+            "asset_url_format": "steam/apps/1/${FILENAME}?t=9",
+            "header": f"{version['value']}/header.jpg",
+        }
+        # 2번은 이미지 정보가 없는 게임
+        return {
+            "response": {
+                "store_items": [{"appid": a, "assets": assets if a != 2 else {}} for a in ids]
+            }
+        }
+
+    monkeypatch.setattr(store_items, "get_json", fake)
+    enrich_images.main(limit=None)
+    base = enrich_images.ASSET_BASE_URL
+    assert column(conn, 1, "header_image") == f"{base}steam/apps/1/aaa/header.jpg?t=9"
+    assert column(conn, 2, "header_image") is None
+
+    version["value"] = "bbb"
+    enrich_images.main(limit=None)
+    assert column(conn, 1, "header_image") == f"{base}steam/apps/1/bbb/header.jpg?t=9"
 
 
 # --- 리뷰 -----------------------------------------------------------------

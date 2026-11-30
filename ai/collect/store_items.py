@@ -1,7 +1,7 @@
 """Steam 공식 Web API(키 불필요)의 공통 부분.
 
 IStoreBrowseService/GetItems는 여러 게임의 스토어 정보를 한 번에 돌려준다
-(enrich_tags.py가 사용).
+(enrich_tags.py, enrich_images.py가 사용).
 """
 
 import json

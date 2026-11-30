@@ -13,6 +13,7 @@ class Game(BaseModel):
     review_count: int | None = None
     release_date: str | None = None
     sections: list[str] = []
+    header_image: str | None = None
 
 
 class SimilarGame(Game):

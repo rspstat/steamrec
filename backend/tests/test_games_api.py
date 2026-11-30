@@ -46,7 +46,26 @@ def test_get_game(client, add_game):
         "review_count": 11,
         "release_date": "2024",
         "sections": ["trending", "indie"],
+        "header_image": None,
     }
+
+
+def test_header_image_is_served(client, add_game):
+    add_game(1, header_image="https://example.invalid/header.jpg")
+    assert client.get("/games/1").json()["header_image"] == "https://example.invalid/header.jpg"
+
+
+def test_games_db_without_header_image_column_still_works(client, db_path, add_game):
+    """컬럼이 추가되기 전에 만든 games.db."""
+    add_game(1)
+    conn = sqlite3.connect(db_path)
+    conn.execute("ALTER TABLE games DROP COLUMN header_image")
+    conn.commit()
+    conn.close()
+
+    r = client.get("/games/sections/trending")
+    assert r.status_code == 200
+    assert r.json()[0]["header_image"] is None
 
 
 def test_unknown_game_404(client):

@@ -12,6 +12,7 @@ export interface Game {
   review_count: number | null;
   release_date: string | null;
   sections: string[];
+  header_image: string | null;
 }
 
 export interface SimilarGame extends Game {
