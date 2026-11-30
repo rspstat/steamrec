@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS owned_games (
     collected_at TEXT,
     PRIMARY KEY (steamid, appid)
 );
+
+CREATE TABLE IF NOT EXISTS openid_nonces (
+    nonce TEXT PRIMARY KEY,
+    used_at TEXT NOT NULL
+);
 """
 
 SESSION_TTL_DAYS = 30
@@ -64,13 +69,28 @@ def upsert_user(
         INSERT INTO users (steamid, persona_name, avatar_url, created_at, last_login_at)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(steamid) DO UPDATE SET
-            persona_name=excluded.persona_name,
-            avatar_url=excluded.avatar_url,
+            persona_name=COALESCE(excluded.persona_name, users.persona_name),
+            avatar_url=COALESCE(excluded.avatar_url, users.avatar_url),
             last_login_at=excluded.last_login_at
         """,
         (steamid, persona_name, avatar_url, now, now),
     )
     conn.commit()
+
+
+def consume_nonce(conn: sqlite3.Connection, nonce: str, keep: timedelta) -> bool:
+    """로그인 응답의 nonce를 사용 처리. 이미 쓴 값이면 False.
+
+    `keep`보다 오래된 기록은 지운다 — 그만큼 지난 nonce는 시각 검사에서 거부된다.
+    """
+    now = datetime.now(timezone.utc)
+    conn.execute("DELETE FROM openid_nonces WHERE used_at < ?", ((now - keep).isoformat(),))
+    cursor = conn.execute(
+        "INSERT OR IGNORE INTO openid_nonces (nonce, used_at) VALUES (?, ?)",
+        (nonce, now.isoformat()),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
 
 
 def create_session(conn: sqlite3.Connection, steamid: str) -> str:

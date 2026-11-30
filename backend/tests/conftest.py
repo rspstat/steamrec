@@ -106,7 +106,15 @@ def add_similar(db_path):
 
 
 @pytest.fixture
-def client(db_path):
+def user_db_path(tmp_path, monkeypatch):
+    """실제 backend/data/app.db를 건드리지 않게 임시 파일로 대체."""
+    path = tmp_path / "app.db"
+    monkeypatch.setattr("app.core.user_db.DB_PATH", path)
+    return path
+
+
+@pytest.fixture
+def client(db_path, user_db_path):
     from app.main import app
 
     return TestClient(app)
