@@ -5,9 +5,9 @@ SteamSpy appdetails로 genre/tags/price/owners를 보강한다.
 몇 시간이면 끝난다. genre와 tags가 모두 채워진 행은 대상에서 자동으로 빠지므로
 중단 후 재실행해도 이어서 처리된다 (resumable).
 
-tags가 빈 게임은 genre가 있어도 계속 대상이다 — SteamSpy가 아직 못 따라잡은
-신작은 enrich_genre_fallback.py가 genre만 먼저 채우므로, SteamSpy에 태그가
-생긴 뒤 실행에서 채운다. 끝내 태그가 안 생기는 게임은 실행할 때마다 다시
+tags가 빈 게임은 genre가 있어도 계속 대상이다. 다만 SteamSpy는 최근 게임의
+태그를 비워 두는 경우가 많아, 남은 태그는 같은 파이프라인의 enrich_tags.py가
+Steam 공식 API로 채운다. 어느 쪽에도 태그가 없는 게임은 실행할 때마다 다시
 조회된다.
 """
 

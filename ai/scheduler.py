@@ -7,8 +7,8 @@ Celery는 브로커(Redis 등)가 필요해서 지금 규모엔 과하다 — AP
 자동으로 건너뜀) 매일 다시 돌려도 그날 새로 생긴 것만 처리한다:
   1) discover_sections.py — Steam 스토어 검색으로 트렌딩/신작/인디/멀티
      섹션을 다시 긁어서 새로 등장한 게임을 games 테이블에 추가
-  2) enrich_selected.py / enrich_genre_fallback.py — 1)에서 새로 잡힌
-     게임 중 장르/태그 없는 것만 보강
+  2) enrich_selected.py / enrich_genre_fallback.py / enrich_tags.py —
+     1)에서 새로 잡힌 게임 중 장르/태그 없는 것만 보강
   3) fetch_reviews.py / cv_embed.py / nlp_embed.py — 새 게임의 리뷰/이미지/
      텍스트 임베딩 수집
   4) hybrid.py / collaborative.py — 콘텐츠 유사도 + CF 추천 전체 재계산
@@ -40,6 +40,7 @@ PIPELINE = [
     (COLLECT_DIR, "discover_sections.py"),
     (COLLECT_DIR, "enrich_selected.py"),
     (COLLECT_DIR, "enrich_genre_fallback.py"),
+    (COLLECT_DIR, "enrich_tags.py"),
     (COLLECT_DIR, "fetch_reviews.py"),
     (FEATURES_DIR, "cv_embed.py"),
     (FEATURES_DIR, "nlp_embed.py"),

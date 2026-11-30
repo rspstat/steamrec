@@ -155,6 +155,19 @@ def upsert_store_genre_fallback(
     )
 
 
+def fill_missing_tags(
+    conn: sqlite3.Connection, appid: int, tags: dict[str, int], now: str
+) -> None:
+    """태그가 빈 게임에만 태그를 채운다 (SteamSpy에서 받은 태그는 덮어쓰지 않음)."""
+    conn.execute(
+        """
+        UPDATE games SET tags = ?, last_updated_at = ?
+        WHERE appid = ? AND (tags IS NULL OR tags IN ('', '{}', '[]'))
+        """,
+        (json.dumps(tags, ensure_ascii=False), now, appid),
+    )
+
+
 def upsert_store_classification(
     conn: sqlite3.Connection,
     appid: int,

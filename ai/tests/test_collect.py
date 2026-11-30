@@ -9,8 +9,10 @@ import requests
 import db
 import discover_sections
 import enrich_selected
+import enrich_tags
 import fetch_reviews
 import net
+import store_items
 
 NOW = "2026-01-01T00:00:00+00:00"
 
@@ -202,6 +204,68 @@ def test_get_json_raises_after_max_retries(monkeypatch):
     respond_with(monkeypatch, *[FakeResponse(502)] * net.MAX_RETRIES)
     with pytest.raises(net.FetchError):
         net.get_json("u", {}, label="t")
+
+
+# --- Steam 공식 태그 ------------------------------------------------------
+
+
+def fake_steam_tags(requested: list):
+    def fake(url, params, **kwargs):
+        if url == enrich_tags.TAG_LIST_API:
+            names = [{"tagid": 1, "name": "RPG"}, {"tagid": 2, "name": "Co-op"}]
+            return {"response": {"tags": names}}
+        ids = [i["appid"] for i in json.loads(params["input_json"])["ids"]]
+        requested.append(ids)
+        items = [
+            {
+                "appid": a,
+                "tags": [
+                    {"tagid": 2, "weight": 9},
+                    {"tagid": 1, "weight": 5},
+                    {"tagid": 999, "weight": 1},  # 이름을 모르는 태그
+                ],
+            }
+            for a in ids
+            if a != 3  # 3번은 태그가 없는 게임
+        ]
+        return {"response": {"store_items": items}}
+
+    return fake
+
+
+def test_enrich_tags_fills_only_missing_tags_in_batches(conn, monkeypatch):
+    for appid in (1, 2, 3, 4):
+        add_candidate(conn, appid)
+    db.upsert_steamspy_game(conn, spy(4, "RPG", {"Keep": 1}), NOW)
+    conn.commit()
+    requested: list = []
+    fake = fake_steam_tags(requested)
+    monkeypatch.setattr(enrich_tags, "get_json", fake)  # 태그 이름 목록
+    monkeypatch.setattr(store_items, "get_json", fake)  # 게임별 태그
+    monkeypatch.setattr(enrich_tags, "BATCH_SIZE", 2)
+
+    enrich_tags.main(limit=None)
+
+    assert requested == [[1, 2], [3]]
+    assert json.loads(column(conn, 1, "tags")) == {"Co-op": 9, "RPG": 5}
+    assert column(conn, 3, "tags") is None
+    assert json.loads(column(conn, 4, "tags")) == {"Keep": 1}
+    assert enrich_tags.pending_appids(conn) == [3]
+
+
+def test_fill_missing_tags_never_overwrites(conn):
+    add_candidate(conn, 1)
+    db.fill_missing_tags(conn, 1, {"A": 1}, NOW)
+    db.fill_missing_tags(conn, 1, {"B": 1}, NOW)
+    assert json.loads(column(conn, 1, "tags")) == {"A": 1}
+
+
+@pytest.mark.parametrize("payload", [{}, {"response": {}}, {"response": {"tags": []}}])
+def test_enrich_tags_stops_when_tag_names_unavailable(conn, monkeypatch, payload):
+    add_candidate(conn, 1)
+    monkeypatch.setattr(enrich_tags, "get_json", lambda *a, **k: payload)
+    with pytest.raises(SystemExit):
+        enrich_tags.main(limit=None)
 
 
 # --- 리뷰 -----------------------------------------------------------------

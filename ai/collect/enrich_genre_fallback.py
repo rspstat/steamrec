@@ -4,9 +4,8 @@ SteamSpy는 플레이 데이터가 쌓여야 반영되는 3rd-party라 갓 나�
 genre/tags가 비어 있을 수 있다 (실측: 4,463개 중 1,077개). Store API는
 발매 직후에도 자체 `genres` 필드를 바로 제공하므로 이 갭만 메운다.
 
-community tags(SteamSpy 전용 필드)는 이 경로로는 채워지지 않는다 — SteamSpy가
-따라잡으면 이후의 enrich_selected.py 실행이 tags가 빈 게임을 다시 조회해 채운다.
-genre가 이미 채워진 행은 대상에서 자동으로 빠지므로 재실행해도 이어서
+community tags는 이 경로로는 채워지지 않는다 — 다음 단계인 enrich_tags.py가
+채운다. genre가 이미 채워진 행은 대상에서 자동으로 빠지므로 재실행해도 이어서
 처리된다 (resumable).
 """
 
