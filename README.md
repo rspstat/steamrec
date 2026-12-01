@@ -125,6 +125,7 @@ cd ai && python -m evaluation.eval_similar --k 10 --jaccard-threshold 0.3 --seed
 ## 아키텍처
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300}}}%%
 flowchart TB
     subgraph AI["ai/ · 매일 04:00 갱신"]
         COLLECT["Steam 데이터 수집<br/>Store · API · SteamSpy"]
