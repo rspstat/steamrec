@@ -147,8 +147,8 @@ flowchart TB
     API <--> FE
     API <--> ADB
 
-    classDef default fill:transparent
-    style AI fill:transparent
+    classDef default fill:transparent,filter:none
+    style AI fill:transparent,filter:none
 ```
 
 **설계 원칙**
