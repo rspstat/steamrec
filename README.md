@@ -45,11 +45,11 @@
 
 | 기능 | 내용 |
 |---|---|
-| 🧠 **하이브리드 AI 추천** | 장르·태그, 이미지(CLIP), 리뷰(Sentence-BERT) 유사도 결합, 게임별 유사 게임 10개 계산 |
-| 🗂️ **큐레이션 섹션** | 신규 인기 급상승 · 최신 출시 · 인기 인디 · 멀티플레이, 기간 지난 게임 자동 해제 |
-| 🔐 **Steam 로그인** | OpenID 2.0 로그인, 보유 게임·플레이타임 수집, 위조·재전송 응답 차단 |
-| 👤 **개인 추천** | 플레이타임 기반 협업 필터링(SVD), 구조 완성 · **유저 데이터 축적 전까지 빈 목록** |
-| ⏰ **자동 데이터 파이프라인** | 매일 04:00 수집 → 임베딩 → 추천 갱신, 중단 후 이어서 처리 · 실패 시 재시도 |
+| **하이브리드 AI 추천** | 장르·태그, 이미지(CLIP), 리뷰(Sentence-BERT) 유사도 결합, 게임별 유사 게임 10개 계산 |
+| **큐레이션 섹션** | 신규 인기 급상승 · 최신 출시 · 인기 인디 · 멀티플레이, 기간 지난 게임 자동 해제 |
+| **Steam 로그인** | OpenID 2.0 로그인, 보유 게임·플레이타임 수집, 위조·재전송 응답 차단 |
+| **개인 추천** | 플레이타임 기반 협업 필터링(SVD), 구조 완성 · **유저 데이터 축적 전까지 빈 목록** |
+| **자동 데이터 파이프라인** | 매일 04:00 수집 → 임베딩 → 추천 갱신, 중단 후 이어서 처리 · 실패 시 재시도 |
 
 <a name="how"></a>
 
@@ -57,9 +57,9 @@
 
 | 신호 | 모델 | 입력 | 가중치 |
 |---|---|---|:---:|
-| 🏷️ 장르·태그 | TF-IDF | Steam 장르, 유저 태그 | **0.60** |
-| 🖼️ 이미지 | CLIP `ViT-B/32` (512차원) | 헤더 이미지 | **0.25** |
-| 💬 리뷰 | 다국어 Sentence-BERT `MiniLM-L12` (384차원) | 게임당 리뷰 최대 20개의 평균 | **0.15** |
+| 장르·태그 | TF-IDF | Steam 장르, 유저 태그 | **0.60** |
+| 이미지 | CLIP `ViT-B/32` (512차원) | 헤더 이미지 | **0.25** |
+| 리뷰 | 다국어 Sentence-BERT `MiniLM-L12` (384차원) | 게임당 리뷰 최대 20개의 평균 | **0.15** |
 
 > **최종 점수 = 0.60 × 장르·태그 + 0.25 × 이미지 + 0.15 × 리뷰** (각 항은 코사인 유사도)
 
@@ -128,25 +128,26 @@ cd ai && python -m evaluation.eval_similar --k 10 --jaccard-threshold 0.3 --seed
 flowchart TB
     subgraph AI["ai/ · 매일 04:00 갱신"]
         COLLECT["Steam 데이터 수집<br/>Store · API · SteamSpy"]
-        TAG["장르·태그<br/>TF-IDF"]
-        IMG["헤더 이미지<br/>CLIP"]
-        NLP["유저 리뷰<br/>Sentence-BERT"]
+        TAG["장르·태그<br/>TF-IDF · 0.60"]
+        IMG["헤더 이미지<br/>CLIP · 0.25"]
+        NLP["유저 리뷰<br/>Sentence-BERT · 0.15"]
         HYBRID["hybrid · 가중 결합"]
     end
 
     GDB[("games.db")]
-    API["backend · FastAPI"]
+    API["backend · FastAPI<br/>games.db 읽기 전용"]
     FE["frontend · React"]
     ADB[("app.db<br/>유저 · 세션")]
 
     COLLECT --> TAG & IMG & NLP
-    TAG -- 0.60 --> HYBRID
-    IMG -- 0.25 --> HYBRID
-    NLP -- 0.15 --> HYBRID
+    TAG & IMG & NLP --> HYBRID
     HYBRID --> GDB
-    GDB -- 읽기 전용 --> API
-    API <-- /api --> FE
+    GDB --> API
+    API <--> FE
     API <--> ADB
+
+    classDef default fill:transparent
+    style AI fill:transparent
 ```
 
 **설계 원칙**
