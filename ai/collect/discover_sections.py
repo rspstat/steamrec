@@ -28,6 +28,7 @@ import re
 import sys
 import time
 from datetime import date, datetime, timezone
+from html import unescape
 
 from db import get_connection, prune_section, upsert_section_candidate
 from net import FetchError, get_json
@@ -77,7 +78,8 @@ def parse_results_html(html: str) -> list[dict]:
         parsed.append(
             {
                 "appid": int(appid_match.group(1)),
-                "name": name_match.group(1).strip() if name_match else "",
+                # HTML에서 뽑은 값이라 &amp; 같은 문자 참조를 풀어야 한다
+                "name": unescape(name_match.group(1)).strip() if name_match else "",
                 "release_date": released_match.group(1).strip()
                 if released_match
                 else None,

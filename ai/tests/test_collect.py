@@ -15,6 +15,7 @@ import enrich_selected
 import enrich_tags
 import fetch_reviews
 import net
+import repair_html_names
 import store_items
 
 NOW = "2026-01-01T00:00:00+00:00"
@@ -435,6 +436,46 @@ def test_fetch_section_incomplete_on_broken_pagination(monkeypatch, second):
     items, complete = discover_sections.fetch_section("trending", {}, 50, 0)
     assert [i["appid"] for i in items] == [1]
     assert not complete
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("Mount &amp; Blade", "Mount & Blade"),
+        ("Gemini Lost&trade;", "Gemini Lost™"),
+        ("Kane&#39;s Wrath &#x2764;", "Kane's Wrath ❤"),
+        ("  Q&A Quest  ", "Q&A Quest"),
+    ],
+)
+def test_search_result_names_are_unescaped(raw, expected):
+    page = search_page([1], 1)["results_html"].replace(">g1<", f">{raw}<")
+    (item,) = discover_sections.parse_results_html(page)
+    assert item["name"] == expected
+
+
+def test_repair_html_names_fixes_only_escaped_names(conn, capsys):
+    names = {
+        1: "Mount &amp; Blade",
+        2: "Gemini Lost&trade;",
+        3: "Q&A; Quest&Copy",  # &A;는 문자 참조 형태지만 없는 이름이라 그대로
+        4: "Tom & Jerry; Part 2",
+        5: "Plain",
+    }
+    for appid, name in names.items():
+        db.upsert_new_appid(conn, appid, name, 0, NOW)
+    conn.commit()
+
+    repair_html_names.main()
+    repair_html_names.main()  # 다시 실행해도 안전
+
+    assert [column(conn, a, "name") for a in sorted(names)] == [
+        "Mount & Blade",
+        "Gemini Lost™",
+        "Q&A; Quest&Copy",
+        "Tom & Jerry; Part 2",
+        "Plain",
+    ]
+    assert capsys.readouterr().out.splitlines() == ["완료: 이름 2개 복구", "완료: 이름 0개 복구"]
 
 
 @pytest.mark.parametrize(
