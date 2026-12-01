@@ -18,7 +18,7 @@
 
 <br/>
 
-<img src="docs/images/main.jpg" alt="steamrec 메인 화면: 신규 인기 급상승, 최신 출시, 인기 인디, 멀티플레이 섹션의 게임 카드 목록" width="900"/>
+<img src="docs/images/main.jpg" alt="steamrec 메인 화면: 신규 인기 급상승, 최신 출시, 인기 인디 섹션의 게임 카드 목록" width="900"/>
 
 <sub>메인 화면 · 매일 갱신되는 4개 섹션, 카드 클릭 시 유사 게임 표시</sub>
 
